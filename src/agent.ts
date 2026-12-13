@@ -25,9 +25,10 @@ export const FALLBACK: Discovery = {
   cities: [...CITIES], marketCities: [...MARKET_CITIES],
 };
 
-export async function loadDiscovery(fetchFn: typeof fetch = fetch): Promise<Discovery> {
+export async function loadDiscovery(fetchFn: typeof fetch = fetch, timeoutMs = 5000): Promise<Discovery> {
   try {
-    const r = await fetchFn(`${BASE}/.well-known/x402`);
+    // Bounded so a cold agent cannot hang startup before the stdio transport connects; falls back to FALLBACK.
+    const r = await fetchFn(`${BASE}/.well-known/x402`, { signal: AbortSignal.timeout(timeoutMs) });
     if (!r.ok) return FALLBACK;
     const d = (await r.json()) as Discovery;
     if (!Array.isArray(d.resources)) return FALLBACK;

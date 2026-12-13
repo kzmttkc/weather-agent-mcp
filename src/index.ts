@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { callAgent, capsFromEnv, CITIES, MARKET_CITIES, loadDiscovery, BASE } from "./agent.js";
+import { autoTools, marketSignalPath } from "./tools.js";
 
 const caps = capsFromEnv();
 const discovery = await loadDiscovery();
@@ -34,21 +35,28 @@ server.tool("sample_briefing", "Free sample London weather briefing, same shape 
 server.tool("agent_status", "Free: agent wallet, ERC-8004 #10170 identity, session and daily job status.", {},
   async () => guard(() => callAgent("/status")));
 
-server.tool("scoreboard", "Free scoreboard of the agent's market calls, when available. Returns a clear note if not live yet.", {},
+server.tool("signal_weather_markets",
+  `Paid ($${priceOf("/signal/weather-markets", 0.05)} x402, auto-paid): Weather Agent vs Market for every active Polymarket highest-temperature market (14 cities, today and the next two days): the agent's probability per outcome, the market's implied probability and the edge. Not financial advice. Not affiliated with Polymarket.`,
+  {},
+  async () => guard(() => callAgent("/signal/weather-markets", { paid: true, priceUsd: priceOf("/signal/weather-markets", 0.05), caps })));
+
+server.tool("get_market_signal",
+  `Paid ($${priceOf("/signal/{marketId}", 0.02)} x402, auto-paid): Weather Agent vs Market for one Polymarket temperature market, by its event slug (e.g. highest-temperature-in-nyc-on-december-14-2026): the agent's probability per outcome, the market's implied probability and the edge. Not financial advice. Not affiliated with Polymarket.`,
+  { marketId: z.string().min(1).describe("Polymarket event slug, e.g. highest-temperature-in-nyc-on-december-14-2026") },
+  async ({ marketId }) => guard(() => callAgent(marketSignalPath(marketId), { paid: true, priceUsd: priceOf("/signal/{marketId}", 0.02), caps })));
+
+server.tool("scoreboard", "Free: Weather Agent vs Market scoreboard of the agent's market calls (agent vs market probabilities at snapshot time, Brier scores, running totals).", {},
   async () => guard(() => callAgent("/scoreboard")));
 
 server.tool("list_cities", "Free: cities covered by the briefing and market brief tools, from live discovery.", {},
   async () => text({ briefingCities: discovery.cities ?? CITIES, marketCities: discovery.marketCities ?? MARKET_CITIES, base: BASE, identity: "ERC-8004 #10170 on Celo" }));
 
 // Any new paid GET resource in discovery becomes a tool automatically.
-for (const r of discovery.resources) {
-  const path = new URL(r.resource).pathname;
-  if (["/briefing", "/market-brief"].includes(path)) continue;
-  const name = path.replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "") || "resource";
-  const price = r.accepts?.[0]?.amount ? Number(r.accepts[0].amount) / 1e6 : 0;
-  server.tool(name, `Paid ($${price} x402, auto-paid): ${r.description ?? path}`,
+// Templated paths (e.g. /signal/{marketId}) are skipped; they get explicit tools above.
+for (const t of autoTools(discovery)) {
+  server.tool(t.name, `Paid ($${t.price} x402, auto-paid): ${t.description}`,
     { city: z.string().optional() },
-    async ({ city }) => guard(() => callAgent(city ? `${path}?city=${encodeURIComponent(city)}` : path, { paid: true, priceUsd: price, caps })));
+    async ({ city }) => guard(() => callAgent(city ? `${t.path}?city=${encodeURIComponent(city)}` : t.path, { paid: true, priceUsd: t.price, caps })));
 }
 
 await server.connect(new StdioServerTransport());
