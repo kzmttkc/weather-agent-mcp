@@ -86,13 +86,30 @@ export async function callAgent(path: string, opts: { paid?: boolean; priceUsd?:
     let doFetch = fetchFn;
     if (opts.paid) {
       const caps = opts.caps ?? capsFromEnv(opts.env);
-      checkCaps(caps, opts.priceUsd ?? 0);
-      doFetch = paidFetch(opts.env, fetchFn, caps.maxPerCallUsd);
-      const r = await doFetch(`${BASE}${path}`, { signal: AbortSignal.timeout(60000) });
-      if (r.status === 404) throw new AgentError(`Endpoint ${path} not available yet (404).`);
-      if (!r.ok) throw new AgentError(mapError(new Error((await r.text()).slice(0, 300) || `HTTP ${r.status}`)));
-      caps.spentUsd += opts.priceUsd ?? 0;
-      return await r.json();
+      const priceUsd = opts.priceUsd ?? 0;
+      checkCaps(caps, priceUsd);
+      // Reserve synchronously right after the cap check so parallel calls
+      // see this spend and cannot jointly exceed the session cap.
+      caps.spentUsd += priceUsd;
+      let paymentSent = false;
+      const trackingFetch: typeof fetch = async (input: any, init?: any) => {
+        const headers = new Headers(init?.headers ?? input?.headers);
+        if (headers.has("payment-signature") || headers.has("x-payment")) paymentSent = true;
+        return fetchFn(input, init);
+      };
+      try {
+        doFetch = paidFetch(opts.env, trackingFetch, caps.maxPerCallUsd);
+        const r = await doFetch(`${BASE}${path}`, { signal: AbortSignal.timeout(60000) });
+        if (r.status === 404) throw new AgentError(`Endpoint ${path} not available yet (404).`);
+        if (!r.ok) throw new AgentError(mapError(new Error((await r.text()).slice(0, 300) || `HTTP ${r.status}`)));
+        return await r.json();
+      } catch (e) {
+        // Refund the reservation only if no payment was sent. Once a signed
+        // payment header went out, the payment may settle even if the
+        // response failed, so the spend stays counted.
+        if (!paymentSent) caps.spentUsd -= priceUsd;
+        throw e;
+      }
     }
     const r = await doFetch(`${BASE}${path}`, { signal: AbortSignal.timeout(60000) });
     if (r.status === 404) return { available: false, note: `${path} is not live yet (404). Try sample_briefing or agent_status.` };
