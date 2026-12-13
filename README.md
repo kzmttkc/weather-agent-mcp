@@ -8,12 +8,14 @@ MCP server for the [x402 Weather Agent](https://x402-weather-agent.onrender.com)
 | --- | --- | --- |
 | `get_weather_briefing` | $0.01 | Two-day briefing for 16 cities: current temp, today and tomorrow high/low, rain chance |
 | `get_market_brief` | $0.03 | Polymarket highest-temperature brief: observed METAR high, forecast high, bracket prices. Informational only |
+| `signal_weather_markets` | $0.05 | Weather Agent vs Market for every active Polymarket temperature market: agent probability, market implied probability and edge. Not financial advice |
+| `get_market_signal` | $0.02 | The same signal for one market, by its Polymarket event slug (`marketId`). Not financial advice |
 | `sample_briefing` | free | Sample London briefing |
 | `agent_status` | free | Agent identity, wallet and job status |
-| `scoreboard` | free | Agent scoreboard when live, clear note until then |
+| `scoreboard` | free | Weather Agent vs Market scoreboard: agent vs market probabilities, Brier scores, running totals |
 | `list_cities` | free | Covered cities, from live discovery |
 
-Tools are built from the agent's live discovery document (`/.well-known/x402`), so new paid endpoints appear automatically.
+Prices come from the agent's live discovery document (`/.well-known/x402`), and new paid endpoints there appear as tools automatically (templated ones such as `/signal/{marketId}` get a hand-written tool instead). If discovery does not answer within 5 seconds, the server starts with its built-in list.
 
 ## Install
 

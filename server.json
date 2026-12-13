@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "packages": [{
     "registryType": "npm",
-    "identifier": "weather-agent-mcp",
+    "identifier": "@pedieth/weather-agent-mcp",
     "version": "1.0.0",
     "transport": { "type": "stdio" },
     "environmentVariables": [
