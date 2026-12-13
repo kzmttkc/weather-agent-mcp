@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.pedieth/weather-agent-mcp",
+  "description": "x402 Weather Agent on Celo (ERC-8004 #10170): paid weather and market briefs, free sample and status.",
+  "repository": { "url": "https://github.com/pedieth/weather-agent-mcp", "source": "github" },
+  "version": "1.0.0",
+  "packages": [{
+    "registryType": "npm",
+    "identifier": "weather-agent-mcp",
+    "version": "1.0.0",
+    "transport": { "type": "stdio" },
+    "environmentVariables": [
+      { "name": "WEATHER_AGENT_PRIVATE_KEY", "description": "Celo wallet key holding a little USDT or USDC. Optional for free tools.", "isRequired": false, "isSecret": true },
+      { "name": "MAX_PAYMENT_USD", "description": "Per-call payment cap in USD.", "default": "0.05", "isRequired": false },
+      { "name": "MAX_SESSION_USD", "description": "Per-session spend cap in USD.", "default": "1.00", "isRequired": false }
+    ]
+  }]
+}
