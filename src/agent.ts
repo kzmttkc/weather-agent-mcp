@@ -1,6 +1,7 @@
 import { x402Client, wrapFetchWithPayment } from "@x402/fetch";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { privateKeyToAccount } from "viem/accounts";
+import { checkBeforePay } from "./vet402.js";
 
 export const BASE = process.env.WEATHER_AGENT_URL ?? "https://x402-weather-agent.onrender.com";
 export const NETWORK = "eip155:42220";
@@ -98,6 +99,7 @@ export async function callAgent(path: string, opts: { paid?: boolean; priceUsd?:
         return fetchFn(input, init);
       };
       try {
+        await checkBeforePay(`${BASE}${path}`, "GET", opts.env, fetchFn).then((vet) => { if (vet.checked && vet.recommendation === "BLOCK") throw new AgentError(`vet402 BLOCK: ${BASE}${path} refused before payment (resource ${vet.resourceId!.slice(0, 12)})`); });
         doFetch = paidFetch(opts.env, trackingFetch, caps.maxPerCallUsd);
         const r = await doFetch(`${BASE}${path}`, { signal: AbortSignal.timeout(60000) });
         if (r.status === 404) throw new AgentError(`Endpoint ${path} not available yet (404).`);
