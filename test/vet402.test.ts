@@ -1,8 +1,13 @@
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-// Well-known Hardhat test key (empty wallet), assembled at runtime so secret scanners do not flag a literal.
-const TEST_KEY = "0x" + ["ac0974be", "c39a17e3", "6ba4a6b4", "d238ff94", "4bacb478", "cbed5efc", "ae784d7b", "f4f2ff80"].join("");
-import { AgentError, BASE, callAgent, capsFromEnv } from "../src/agent.ts";
+// A fake private key. It holds nothing and is used only to sign in tests.
+const TEST_KEY = "0x" + "11".repeat(32);
+import { AgentError, BASE, Vet402BlockError, callAgent, capsFromEnv } from "../src/agent.ts";
+import { checkBeforePay, resetVet402Cache } from "../src/vet402.ts";
+
+beforeEach(() => {
+  resetVet402Cache();
+});
 
 const VET_BASE = "https://vet402.test/api/v1";
 const VET_KEY = "test-key";
@@ -101,6 +106,9 @@ test("BLOCK decision: no payment, AgentError, spentUsd restored", async () => {
   const { calls, caps, before, run } = paid(path, true, decisionHandler(path, "BLOCK"));
   await assert.rejects(run, (err: unknown) => {
     assert.ok(err instanceof AgentError);
+    assert.ok(err instanceof Vet402BlockError);
+    assert.equal((err as Vet402BlockError).url, `${BASE}${path}`);
+    assert.match((err as Vet402BlockError).resourceId, /^res_block_/);
     assert.match((err as AgentError).message, /vet402 BLOCK/);
     return true;
   });
@@ -153,4 +161,139 @@ test("free call does not ask vet402", async () => {
   };
   assert.deepEqual(await callAgent("/sample", { env: payEnv(true), fetchFn: fetchFn as typeof fetch }), { city: "London" });
   assert.deepEqual(calls, [`${BASE}/sample`]);
+});
+
+test('lowercase " block " is treated as BLOCK', async () => {
+  const path = "/briefing?city=Austin";
+  const { calls, caps, before, run } = paid(path, true, decisionHandler(path, " block "));
+  await assert.rejects(run, (err: unknown) => {
+    assert.ok(err instanceof Vet402BlockError);
+    assert.equal((err as Vet402BlockError).url, `${BASE}${path}`);
+    assert.match((err as Vet402BlockError).message, /vet402 BLOCK/);
+    return true;
+  });
+  assert.equal(caps.spentUsd, before);
+  assert.equal(calls.some((c) => c.url.startsWith(BASE)), false);
+  assert.equal(calls.some((c) => new Headers(c.init?.headers).has("payment-signature") || new Headers(c.init?.headers).has("x-payment")), false);
+});
+
+test('MAYBE gives checked:false with the unknown-recommendation note', async () => {
+  const path = "/briefing?city=Maybe";
+  const target = `${BASE}${path}`;
+  const result = await checkBeforePay(target, "GET", payEnv(true), (async (input: unknown, init?: RequestInit) => {
+    return decisionHandler(path, "MAYBE")(urlOf(input), init);
+  }) as typeof fetch);
+  assert.deepEqual(result, { checked: false, note: "vet402: unknown recommendation" });
+  const { caps, run } = paid(path, true, decisionHandler(path, "MAYBE"));
+  assert.deepEqual(await run(), { city: "NYC" });
+  assert.equal(caps.spentUsd, 0.01);
+});
+
+test("decision HTTP 500 drops the cached id so the next call resolves again", async () => {
+  const target = `${BASE}/briefing?city=Evict`;
+  const seen: string[] = [];
+  let resolveSignal: AbortSignal | undefined;
+  let decisionSignal: AbortSignal | undefined;
+  const fetchFn = async (input: unknown, init?: RequestInit) => {
+    const url = urlOf(input);
+    assertBearer(init);
+    if (url.includes("/resolve?")) {
+      seen.push("resolve");
+      if (!resolveSignal) resolveSignal = init?.signal ?? undefined;
+      return json({ resource: { resource_id: "res_err_0123456789" } });
+    }
+    seen.push("decision");
+    if (!decisionSignal) decisionSignal = init?.signal ?? undefined;
+    return new Response("down", { status: 500 });
+  };
+  const env = payEnv(true);
+  const first = await checkBeforePay(target, "GET", env, fetchFn as typeof fetch);
+  const second = await checkBeforePay(target, "GET", env, fetchFn as typeof fetch);
+  assert.equal(first.checked, false);
+  assert.equal(second.checked, false);
+  assert.deepEqual(seen, ["resolve", "decision", "resolve", "decision"]);
+  assert.ok(resolveSignal);
+  assert.equal(resolveSignal, decisionSignal);
+});
+
+test("a fetch that ends only when aborted returns checked:false within the short budget", { timeout: 3000 }, async () => {
+  const target = `${BASE}/briefing?city=Hang`;
+  let aborted = false;
+  const fetchFn = (_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = init?.signal;
+    if (!signal) {
+      reject(new Error("missing signal"));
+      return;
+    }
+    const onAbort = () => {
+      aborted = true;
+      const reason = signal.reason;
+      reject(reason instanceof Error ? reason : new DOMException("The operation was aborted", "AbortError"));
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const env = payEnv(true);
+  env.VET402_TIMEOUT_MS = "80";
+  const started = Date.now();
+  const result = await checkBeforePay(target, "GET", env, fetchFn as typeof fetch);
+  const elapsed = Date.now() - started;
+  assert.equal(aborted, true);
+  assert.equal(result.checked, false);
+  assert.ok(elapsed < 2000, `elapsed ${elapsed}ms`);
+});
+
+test("resolve query encodes the method", async () => {
+  const target = `${BASE}/briefing?city=Encode`;
+  const method = "FOO/BAR?";
+  let seen = "";
+  const fetchFn = async (input: unknown, init?: RequestInit) => {
+    seen = urlOf(input);
+    assertBearer(init);
+    return json({ endpoints: [] });
+  };
+  const result = await checkBeforePay(target, method, payEnv(true), fetchFn as typeof fetch);
+  assert.equal(result.checked, false);
+  assert.equal(seen, `${VET_BASE}/resolve?method=${encodeURIComponent(method)}&q=${encodeURIComponent(target)}`);
+});
+
+function countingVet() {
+  const calls: string[] = [];
+  const fetchFn = (async (input: unknown) => {
+    const url = urlOf(input);
+    calls.push(url);
+    if (url.includes("/resolve?")) return new Response(JSON.stringify({ resource: { resource_id: "res_" + calls.length } }), { status: 200 });
+    return new Response(JSON.stringify({ recommendation: "ALLOW" }), { status: 200 });
+  }) as typeof fetch;
+  return { calls, fetchFn, resolves: () => calls.filter((c) => c.includes("/resolve?")).length };
+}
+
+test("the id cache holds at most 500 entries and drops the oldest first", async () => {
+  const v = countingVet();
+  const env = { VET402_API_KEY: VET_KEY, VET402_BASE_URL: VET_BASE };
+  for (let i = 0; i <= 500; i++) await checkBeforePay(`https://seller.example/p${i}`, "GET", env, v.fetchFn);
+  assert.equal(v.resolves(), 501);
+  await checkBeforePay("https://seller.example/p500", "GET", env, v.fetchFn);
+  assert.equal(v.resolves(), 501);
+  await checkBeforePay("https://seller.example/p0", "GET", env, v.fetchFn);
+  assert.equal(v.resolves(), 502);
+});
+
+test("a different VET402_BASE_URL resolves again", async () => {
+  const v = countingVet();
+  const seller = "https://seller.example/base";
+  await checkBeforePay(seller, "GET", { VET402_API_KEY: VET_KEY, VET402_BASE_URL: VET_BASE }, v.fetchFn);
+  await checkBeforePay(seller, "GET", { VET402_API_KEY: VET_KEY, VET402_BASE_URL: VET_BASE }, v.fetchFn);
+  assert.equal(v.resolves(), 1);
+  await checkBeforePay(seller, "GET", { VET402_API_KEY: VET_KEY, VET402_BASE_URL: "https://other.test/api/v1" }, v.fetchFn);
+  assert.equal(v.resolves(), 2);
+});
+
+test("an empty, zero or out-of-range VET402_TIMEOUT_MS falls back to 5 seconds", async () => {
+  for (const value of ["", "0", "1e20"]) {
+    resetVet402Cache();
+    const v = countingVet();
+    const r = await checkBeforePay("https://seller.example/t", "GET", { VET402_API_KEY: VET_KEY, VET402_BASE_URL: VET_BASE, VET402_TIMEOUT_MS: value }, v.fetchFn);
+    assert.deepEqual([r.checked, r.recommendation], [true, "ALLOW"]);
+  }
 });
