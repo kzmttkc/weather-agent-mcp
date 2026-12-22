@@ -70,10 +70,10 @@ function decisionHandler(path: string, recommendation: string) {
   return async (url: string, init?: RequestInit) => {
     assertBearer(init);
     if (url.includes("/resolve?")) {
-      assert.equal(url, `${VET_BASE}/resolve?method=GET&q=${encodeURIComponent(target)}`);
+      assert.equal(url, `${VET_BASE}/resolve?method=GET&network=eip155%3A42220&q=${encodeURIComponent(target)}`);
       return json({ resource: { resource_id: id } });
     }
-    assert.equal(url, `${VET_BASE}/resources/${id}/decision?role=payer`);
+    assert.equal(url, `${VET_BASE}/resources/${id}/decision?role=payer&network=eip155%3A42220`);
     return json({ recommendation });
   };
 }
@@ -145,7 +145,7 @@ test("vet402 has no resource: payment goes ahead", async () => {
   const path = "/briefing?city=SF";
   const { calls, caps, run } = paid(path, true, async (url, init) => {
     assertBearer(init);
-    assert.equal(url, `${VET_BASE}/resolve?method=GET&q=${encodeURIComponent(`${BASE}${path}`)}`);
+    assert.equal(url, `${VET_BASE}/resolve?method=GET&network=eip155%3A42220&q=${encodeURIComponent(`${BASE}${path}`)}`);
     return json({ endpoints: [] });
   });
   assert.deepEqual(await run(), { city: "NYC" });
@@ -254,7 +254,7 @@ test("resolve query encodes the method", async () => {
   };
   const result = await checkBeforePay(target, method, payEnv(true), fetchFn as typeof fetch);
   assert.equal(result.checked, false);
-  assert.equal(seen, `${VET_BASE}/resolve?method=${encodeURIComponent(method)}&q=${encodeURIComponent(target)}`);
+  assert.equal(seen, `${VET_BASE}/resolve?method=${encodeURIComponent(method)}&network=eip155%3A42220&q=${encodeURIComponent(target)}`);
 });
 
 function countingVet() {

@@ -76,13 +76,13 @@ export async function checkBeforePay(url: string, method: string, env: NodeJS.Pr
     const headers = { Authorization: `Bearer ${key}` };
     let id = ids.get(cacheKey);
     if (!id) {
-      const r = (await getJson(`${base}/resolve?method=${encodeURIComponent(method)}&q=${encodeURIComponent(url)}`, fetchFn, headers, signal)) as Resolved;
+      const r = (await getJson(`${base}/resolve?method=${encodeURIComponent(method)}&network=eip155%3A42220&q=${encodeURIComponent(url)}`, fetchFn, headers, signal)) as Resolved;
       id = r?.resource?.resource_id;
       if (!id) return { checked: false, note: missNote(r, url) };
       rememberId(cacheKey, id);
     }
     cached = true;
-    const d = (await getJson(`${base}/resources/${id}/decision?role=payer`, fetchFn, headers, signal)) as {
+    const d = (await getJson(`${base}/resources/${id}/decision?role=payer&network=eip155%3A42220`, fetchFn, headers, signal)) as {
       recommendation?: string;
     } | null;
     const recommendation = String(d?.recommendation ?? "").trim().toUpperCase();
